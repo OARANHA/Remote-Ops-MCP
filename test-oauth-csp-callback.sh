@@ -14,10 +14,12 @@ page=$(curl -fsS "http://127.0.0.1:3126/authorize?response_type=code&client_id=$
 grep -q "form-action 'self' https://chatgpt.com" <<<"$page"
 echo CSP_CALLBACK_ALLOWLIST=PASS
 hdr="$TMP/h"
-curl -sS -D "$hdr" -o /dev/null -X POST http://127.0.0.1:3126/authorize/submit  --data-urlencode password=csp-test-pass  --data-urlencode response_type=code  --data-urlencode "client_id=$cid"  --data-urlencode redirect_uri=https://chatgpt.com/connector_platform_oauth_redirect  --data-urlencode state=s  --data-urlencode "code_challenge=$ch"  --data-urlencode code_challenge_method=S256  --data-urlencode 'scope=offline_access mcp:read'  --data-urlencode resource=http://127.0.0.1:3126/mcp
-grep -Eq '^HTTP/1.1 303 ' "$hdr"
-grep -Eqi '^Location: https://chatgpt.com/connector_platform_oauth_redirect\?code=' "$hdr"
-echo CROSS_ORIGIN_CALLBACK_REDIRECT=PASS
+body="$TMP/body"
+curl -sS -D "$hdr" -o "$body" -X POST http://127.0.0.1:3126/authorize/submit  --data-urlencode password=csp-test-pass  --data-urlencode response_type=code  --data-urlencode "client_id=$cid"  --data-urlencode redirect_uri=https://chatgpt.com/connector_platform_oauth_redirect  --data-urlencode state=s  --data-urlencode "code_challenge=$ch"  --data-urlencode code_challenge_method=S256  --data-urlencode 'scope=offline_access mcp:read'  --data-urlencode resource=http://127.0.0.1:3126/mcp
+grep -Eq '^HTTP/1.1 200 ' "$hdr"
+! grep -Eiq '^Location:' "$hdr"
+grep -Eq 'href="https://chatgpt.com/connector_platform_oauth_redirect\?code=[^"]*&amp;iss=[^"]*&amp;state=s"' "$body"
+echo CROSS_ORIGIN_CALLBACK_INTERSTITIAL=PASS
 # Origem dinâmica: cliente novo, fora da lista fixa, entra no form-action
 # a partir do redirect_uri validado contra o registro.
 reg2=$(curl -fsS -X POST http://127.0.0.1:3126/register -H 'content-type: application/json' -d '{"client_name":"csp-test-2","redirect_uris":["https://client.example.com/oauth/callback"],"token_endpoint_auth_method":"none"}')
