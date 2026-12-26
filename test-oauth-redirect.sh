@@ -12,7 +12,10 @@ cid=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["client_id"])' <<<"
 verifier=$(printf 'a%.0s' $(seq 1 64))
 challenge=$(printf %s "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 hdr="$TMP/h"
-curl -sS -D "$hdr" -o /dev/null -X POST http://127.0.0.1:3122/authorize/submit   --data-urlencode 'password=oauth-redirect-test'   --data-urlencode response_type=code   --data-urlencode "client_id=$cid"   --data-urlencode redirect_uri=http://127.0.0.1/callback   --data-urlencode state=test   --data-urlencode "code_challenge=$challenge"   --data-urlencode code_challenge_method=S256   --data-urlencode 'scope=mcp:read offline_access'
-grep -Eq '^HTTP/1.1 303 ' "$hdr"
-grep -Eiq '^Location: http://127.0.0.1/callback\?code=' "$hdr"
-echo OAUTH_REDIRECT_303=GREEN
+body="$TMP/body"
+curl -sS -D "$hdr" -o "$body" -X POST http://127.0.0.1:3122/authorize/submit   --data-urlencode 'password=oauth-redirect-test'   --data-urlencode response_type=code   --data-urlencode "client_id=$cid"   --data-urlencode redirect_uri=http://127.0.0.1/callback   --data-urlencode state=test   --data-urlencode "code_challenge=$challenge"   --data-urlencode code_challenge_method=S256   --data-urlencode 'scope=mcp:read offline_access'
+grep -Eq '^HTTP/1.1 200 ' "$hdr"
+! grep -Eiq '^Location:' "$hdr"
+grep -Eq 'href="http://127.0.0.1/callback\?code=[^"]*&amp;iss=[^"]*&amp;state=test"' "$body"
+grep -Eq 'http-equiv="refresh"' "$body"
+echo OAUTH_INTERSTITIAL_200=GREEN

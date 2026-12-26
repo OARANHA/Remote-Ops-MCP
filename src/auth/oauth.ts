@@ -96,6 +96,15 @@ function loginPage(fields: Record<string, string>, error?: string, validatedRedi
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote Ops MCP — Autorização</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction.join(" ")}; base-uri 'none'; frame-ancestors 'none'"><style>:root{color-scheme:dark}*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#e4e4e7;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;padding:16px}.card{width:100%;max-width:400px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.35)}h1{font-size:19px;margin-bottom:7px;color:#fafafa}p{font-size:13px;line-height:1.5;color:#a1a1aa;margin-bottom:16px}.err{background:#450a0a;border:1px solid #7f1d1d;color:#fca5a5;padding:9px 12px;border-radius:8px;font-size:12px;margin-bottom:12px}input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #3f3f46;background:#09090b;color:#e4e4e7;font-size:14px;margin-bottom:12px}button{width:100%;padding:12px;border-radius:10px;border:0;background:#059669;color:#fff;font-size:14px;font-weight:650;cursor:pointer}.hint{margin-top:14px;font-size:11px;color:#71717a;text-align:center}</style></head><body><main class="card"><h1>Remote Ops MCP</h1><p>Autorize este cliente a usar as capacidades read-only do Remote Ops.</p>${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}<form method="POST" action="/authorize/submit">${hidden}<input type="password" name="password" required autofocus autocomplete="current-password" placeholder="Senha de autorização"><button type="submit">Autorizar conexão</button></form><p class="hint">Se você não iniciou esta conexão, feche a janela.</p></main></body></html>`;
 }
 
+
+function interstitialPage(callbackUrl: string): string {
+  // O 303 pos-submit e bloqueado pela CSP form-action da pagina de login:
+  // ela cobre toda a cadeia de redirect do form, incluindo saltos fora do
+  // nosso controle. Navegacao por link/meta refresh nao e form-action.
+  const href = esc(callbackUrl);
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote Ops MCP — Autorizado</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"><meta http-equiv="refresh" content="0;url=${href}"><style>:root{color-scheme:dark}body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#e4e4e7;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;padding:16px}.card{width:100%;max-width:400px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px;text-align:center}h1{font-size:19px;margin-bottom:7px;color:#fafafa}p{font-size:13px;line-height:1.5;color:#a1a1aa;margin-bottom:16px}a{display:block;padding:12px;border-radius:10px;background:#059669;color:#fff;font-size:14px;font-weight:650;text-decoration:none}</style></head><body><main class="card"><h1>Conexão autorizada</h1><p>Voltando para o cliente que pediu a autorização…</p><a href="${href}">Continuar</a></main></body></html>`;
+}
+
 function authLimiter(max: number, windowMs = 60_000) {
   const hits = new Map<string, number[]>();
   return (req: Request, res: Response, next: NextFunction) => {
@@ -155,7 +164,7 @@ export function oauthRouter(): Router {
     try { normalizeScope(fields.scope); normalizeResource(fields.resource); } catch { return void res.status(400).type("text/plain").send("Escopo ou resource OAuth inválido."); }
     if (!safeEqual(String(body.password ?? ""), env.MCP_PASSWORD!)) return void res.status(401).type("html").send(loginPage(fields, "Senha incorreta.", fields.redirect_uri));
     const code = randomId("code"); putAuthCode(code, { client_id: client.client_id, redirect_uri: fields.redirect_uri, challenge: fields.code_challenge, resource: fields.resource, expires_at: Date.now() + CODE_TTL_S * 1000 });
-    const u = new URL(fields.redirect_uri); u.searchParams.set("code", code); u.searchParams.set("iss", env.PUBLIC_BASE_URL); if (fields.state) u.searchParams.set("state", fields.state); res.redirect(303, u.toString());
+    const u = new URL(fields.redirect_uri); u.searchParams.set("code", code); u.searchParams.set("iss", env.PUBLIC_BASE_URL); if (fields.state) u.searchParams.set("state", fields.state); res.status(200).set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }).type("html").send(interstitialPage(u.toString()));
   });
 
   r.post("/token", tokenLimiter, express.urlencoded({ extended: false, limit: "32kb" }), (req, res) => {

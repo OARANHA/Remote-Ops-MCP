@@ -13,9 +13,11 @@ cid=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["client_id"])' <<<"
 verifier=$(printf 'b%.0s' $(seq 1 64))
 challenge=$(printf %s "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 hdr="$TMP/h"
-curl -sS -D "$hdr" -o /dev/null -X POST http://127.0.0.1:3123/authorize/submit  --data-urlencode 'password=oauth-contract-test'  --data-urlencode response_type=code  --data-urlencode "client_id=$cid"  --data-urlencode redirect_uri=http://127.0.0.1/callback  --data-urlencode state=contract  --data-urlencode "code_challenge=$challenge"  --data-urlencode code_challenge_method=S256  --data-urlencode 'scope=mcp:read offline_access'  --data-urlencode "resource=$RESOURCE"
-grep -Eq '^HTTP/1.1 303 ' "$hdr"
-location=$(grep -i "^Location:" "$hdr" | head -1 | cut -d" " -f2- | tr -d "\r")
+body="$TMP/body"
+curl -sS -D "$hdr" -o "$body" -X POST http://127.0.0.1:3123/authorize/submit  --data-urlencode 'password=oauth-contract-test'  --data-urlencode response_type=code  --data-urlencode "client_id=$cid"  --data-urlencode redirect_uri=http://127.0.0.1/callback  --data-urlencode state=contract  --data-urlencode "code_challenge=$challenge"  --data-urlencode code_challenge_method=S256  --data-urlencode 'scope=mcp:read offline_access'  --data-urlencode "resource=$RESOURCE"
+grep -Eq '^HTTP/1.1 200 ' "$hdr"
+! grep -Eiq '^Location:' "$hdr"
+location=$(python3 -c 'import html,re,sys;print(html.unescape(re.search(r"href=\"([^\"]+)\"",open(sys.argv[1]).read()).group(1)))' "$body")
 code=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.parse_qs(urllib.parse.urlparse(sys.stdin.read().strip()).query)["code"][0])' <<<"$location")
 tok=$(curl -fsS -X POST http://127.0.0.1:3123/token -H 'content-type: application/x-www-form-urlencoded'  --data-urlencode grant_type=authorization_code  --data-urlencode "client_id=$cid"  --data-urlencode "code=$code"  --data-urlencode redirect_uri=http://127.0.0.1/callback  --data-urlencode "code_verifier=$verifier"  --data-urlencode "resource=$RESOURCE")
 access=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])' <<<"$tok")
