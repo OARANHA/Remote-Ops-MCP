@@ -82,9 +82,18 @@ function normalizeScope(raw: unknown): string {
   return `${READ_SCOPE} ${OFFLINE_SCOPE}`;
 }
 
-function loginPage(fields: Record<string, string>, error?: string): string {
+function loginPage(fields: Record<string, string>, error?: string, validatedRedirectUri?: string): string {
   const hidden = Object.entries(fields).filter(([k]) => k !== "password").map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("\n      ");
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote Ops MCP — Autorização</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com https://agent.meta.ai; base-uri 'none'; frame-ancestors 'none'"><style>:root{color-scheme:dark}*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#e4e4e7;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;padding:16px}.card{width:100%;max-width:400px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.35)}h1{font-size:19px;margin-bottom:7px;color:#fafafa}p{font-size:13px;line-height:1.5;color:#a1a1aa;margin-bottom:16px}.err{background:#450a0a;border:1px solid #7f1d1d;color:#fca5a5;padding:9px 12px;border-radius:8px;font-size:12px;margin-bottom:12px}input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #3f3f46;background:#09090b;color:#e4e4e7;font-size:14px;margin-bottom:12px}button{width:100%;padding:12px;border-radius:10px;border:0;background:#059669;color:#fff;font-size:14px;font-weight:650;cursor:pointer}.hint{margin-top:14px;font-size:11px;color:#71717a;text-align:center}</style></head><body><main class="card"><h1>Remote Ops MCP</h1><p>Autorize este cliente a usar as capacidades read-only do Remote Ops.</p>${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}<form method="POST" action="/authorize/submit">${hidden}<input type="password" name="password" required autofocus autocomplete="current-password" placeholder="Senha de autorização"><button type="submit">Autorizar conexão</button></form><p class="hint">Se você não iniciou esta conexão, feche a janela.</p></main></body></html>`;
+  // form-action cobre toda a cadeia de redirect do POST; a origem do
+  // redirect_uri validado contra o cliente registrado precisa estar listada.
+  const formAction = ["'self'", "https://chatgpt.com", "https://agent.meta.ai"];
+  if (validatedRedirectUri) {
+    try {
+      const origin = new URL(validatedRedirectUri).origin;
+      if (origin && origin !== "null" && !formAction.includes(origin)) formAction.push(origin);
+    } catch { /* redirect inválido nunca entra na CSP */ }
+  }
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote Ops MCP — Autorização</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction.join(" ")}; base-uri 'none'; frame-ancestors 'none'"><style>:root{color-scheme:dark}*{box-sizing:border-box;margin:0;padding:0}body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#e4e4e7;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;padding:16px}.card{width:100%;max-width:400px;background:#18181b;border:1px solid #27272a;border-radius:16px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.35)}h1{font-size:19px;margin-bottom:7px;color:#fafafa}p{font-size:13px;line-height:1.5;color:#a1a1aa;margin-bottom:16px}.err{background:#450a0a;border:1px solid #7f1d1d;color:#fca5a5;padding:9px 12px;border-radius:8px;font-size:12px;margin-bottom:12px}input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #3f3f46;background:#09090b;color:#e4e4e7;font-size:14px;margin-bottom:12px}button{width:100%;padding:12px;border-radius:10px;border:0;background:#059669;color:#fff;font-size:14px;font-weight:650;cursor:pointer}.hint{margin-top:14px;font-size:11px;color:#71717a;text-align:center}</style></head><body><main class="card"><h1>Remote Ops MCP</h1><p>Autorize este cliente a usar as capacidades read-only do Remote Ops.</p>${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}<form method="POST" action="/authorize/submit">${hidden}<input type="password" name="password" required autofocus autocomplete="current-password" placeholder="Senha de autorização"><button type="submit">Autorizar conexão</button></form><p class="hint">Se você não iniciou esta conexão, feche a janela.</p></main></body></html>`;
 }
 
 function authLimiter(max: number, windowMs = 60_000) {
@@ -135,7 +144,7 @@ export function oauthRouter(): Router {
     if (fields.response_type !== "code" || !client || client.revoked_at || !validRedirect(client, fields.redirect_uri)) return void res.status(400).type("text/plain").send("Solicitação OAuth inválida.");
     if (fields.code_challenge_method !== "S256" || fields.code_challenge.length < 43) return void res.status(400).type("text/plain").send("PKCE S256 é obrigatório.");
     try { normalizeScope(fields.scope); normalizeResource(fields.resource); } catch { return void res.status(400).type("text/plain").send("Escopo ou resource OAuth inválido."); }
-    res.type("html").send(loginPage(fields));
+    res.type("html").send(loginPage(fields, undefined, fields.redirect_uri));
   });
 
   r.post("/authorize/submit", authorizeLimiter, express.urlencoded({ extended: false, limit: "32kb" }), (req, res) => {
@@ -144,7 +153,7 @@ export function oauthRouter(): Router {
     const client = getClient(fields.client_id);
     if (!client || client.revoked_at || !validRedirect(client, fields.redirect_uri) || fields.code_challenge_method !== "S256" || fields.code_challenge.length < 43) return void res.status(400).type("text/plain").send("Solicitação OAuth inválida.");
     try { normalizeScope(fields.scope); normalizeResource(fields.resource); } catch { return void res.status(400).type("text/plain").send("Escopo ou resource OAuth inválido."); }
-    if (!safeEqual(String(body.password ?? ""), env.MCP_PASSWORD!)) return void res.status(401).type("html").send(loginPage(fields, "Senha incorreta."));
+    if (!safeEqual(String(body.password ?? ""), env.MCP_PASSWORD!)) return void res.status(401).type("html").send(loginPage(fields, "Senha incorreta.", fields.redirect_uri));
     const code = randomId("code"); putAuthCode(code, { client_id: client.client_id, redirect_uri: fields.redirect_uri, challenge: fields.code_challenge, resource: fields.resource, expires_at: Date.now() + CODE_TTL_S * 1000 });
     const u = new URL(fields.redirect_uri); u.searchParams.set("code", code); u.searchParams.set("iss", env.PUBLIC_BASE_URL); if (fields.state) u.searchParams.set("state", fields.state); res.redirect(303, u.toString());
   });

@@ -18,4 +18,11 @@ curl -sS -D "$hdr" -o /dev/null -X POST http://127.0.0.1:3126/authorize/submit  
 grep -Eq '^HTTP/1.1 303 ' "$hdr"
 grep -Eqi '^Location: https://chatgpt.com/connector_platform_oauth_redirect\?code=' "$hdr"
 echo CROSS_ORIGIN_CALLBACK_REDIRECT=PASS
+# Origem dinâmica: cliente novo, fora da lista fixa, entra no form-action
+# a partir do redirect_uri validado contra o registro.
+reg2=$(curl -fsS -X POST http://127.0.0.1:3126/register -H 'content-type: application/json' -d '{"client_name":"csp-test-2","redirect_uris":["https://client.example.com/oauth/callback"],"token_endpoint_auth_method":"none"}')
+cid2=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["client_id"])' <<<"$reg2")
+page2=$(curl -fsS "http://127.0.0.1:3126/authorize?response_type=code&client_id=$cid2&redirect_uri=https%3A%2F%2Fclient.example.com%2Foauth%2Fcallback&scope=offline_access%20mcp%3Aread&code_challenge=$ch&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A3126%2Fmcp&state=s")
+grep -q "form-action 'self' https://chatgpt.com https://agent.meta.ai https://client.example.com" <<<"$page2"
+echo DYNAMIC_REDIRECT_ORIGIN=PASS
 echo OAUTH_CSP_CALLBACK=GREEN
